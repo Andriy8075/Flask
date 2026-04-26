@@ -2,6 +2,7 @@
 MongoDB document schemas (plain dicts).
 Collections: users, charity_campaigns, donations, comments
 """
+from __future__ import annotations
 from datetime import datetime
 from typing import Any
 

@@ -8,12 +8,16 @@
 <p>Status: {{ "open" if campaign.status == "open" else "closed" }}</p>
 <p>Total collected: {{ total }}</p>
 
-{% if user and campaign.status == "open" %}
+{% if user and campaign.status == "open" and donate_form %}
     <h3>Donate</h3>
-    <form method="post" action="/campaigns/{{ campaign.id }}/donate">
-        <label>Amount:
-            <input type="number" name="amount" min="1" required>
-        </label>
+    {% for field_name, field_errors in donate_form.errors.items() %}
+        {% for err in field_errors %}
+            <p style="color: red;">{{ err }}</p>
+        {% endfor %}
+    {% endfor %}
+    <form method="post" action="/campaigns/{{ campaign.id }}/donate" novalidate>
+        {{ donate_form.hidden_tag() }}
+        <p>{{ donate_form.amount.label }} {{ donate_form.amount(min=1) }}</p>
         <button type="submit">Donate</button>
     </form>
 {% elif not user %}
@@ -49,6 +53,7 @@
                     <div class="comment-actions">
                         <a href="/comments/{{ comment.id }}/edit">Edit</a> |
                         <form action="/comments/{{ comment.id }}/delete" method="post" style="display: inline;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" onclick="return confirm('Delete this comment?')" style="background: none; border: none; color: red; cursor: pointer; text-decoration: underline;">Delete</button>
                         </form>
                     </div>
@@ -60,21 +65,31 @@
     <p>No comments yet.</p>
 {% endif %}
 
-{% if user %}
+{% if user and comment_form %}
     <h4>Add a comment</h4>
-    <form method="post" action="/campaigns/{{ campaign.id }}/comments">
-        <label>
-            <textarea name="content" rows="4" cols="50" maxlength="1000" required></textarea>
-        </label>
-        <br>
-        <button type="submit">Post comment</button>
+    {% for field_name, field_errors in comment_form.errors.items() %}
+        {% for err in field_errors %}
+            <p style="color: red;">{{ err }}</p>
+        {% endfor %}
+    {% endfor %}
+    <form method="post" action="/campaigns/{{ campaign.id }}/comments" novalidate>
+        {{ comment_form.hidden_tag() }}
+        <p>
+            {{ comment_form.content(rows=4, cols=50, maxlength=1000) }}
+        </p>
+        <p><button type="submit">Post comment</button></p>
     </form>
-{% else %}
+{% elif not user %}
     <p>To leave a comment, please <a href="/login">log in</a>.</p>
 {% endif %}
 <script>
 function likeComment(commentId) {
-    fetch(`/comments/${commentId}/like`, {method: 'POST'})
+    const m = document.querySelector('meta[name=csrf-token]');
+    const token = m ? m.getAttribute('content') : '';
+    fetch(`/comments/${commentId}/like`, {
+        method: 'POST',
+        headers: { 'X-CSRFToken': token }
+    })
     .then(response => response.json())
     .then(data => {
         const heartSpan = document.getElementById(`heart-${commentId}`);
@@ -89,4 +104,3 @@ function likeComment(commentId) {
 }
 </script>
 {% endblock %}
-

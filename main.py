@@ -1,29 +1,36 @@
-from fastapi import FastAPI
-from scalar_fastapi import get_scalar_api_reference
-from starlette.middleware.sessions import SessionMiddleware
+import os
 
-from routes.user import router as user_router
-from routes.campaign import router as campaign_router
-from routes.donation import router as donation_router
-from routes.comment import router as comment_router
+from flask import Flask
+from flask_wtf import CSRFProtect
 
-app = FastAPI(
-    title="Charity Fundraising API",
-    description="API for managing charity campaigns, donations, and comments.",
-    version="1.0.0",
-)
+from auth import get_current_user_optional
+from forms import LogoutForm
+from routes.campaign import campaign_bp
+from routes.comment import comment_bp
+from routes.donation import donation_bp
+from routes.user import user_bp
 
 
-@app.get("/scalar", include_in_schema=False)
-async def scalar_html():
-    return get_scalar_api_reference(
-        openapi_url=app.openapi_url,
-        title=app.title,
-    )
+def create_app() -> Flask:
+    app = Flask(__name__)
+    app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "CHANGE_ME_SECRET_KEY")
+    app.config["WTF_CSRF_ENABLED"] = True
 
-app.add_middleware(SessionMiddleware, secret_key="CHANGE_ME_SECRET_KEY")
+    CSRFProtect(app)
 
-app.include_router(user_router)
-app.include_router(campaign_router)
-app.include_router(donation_router)
-app.include_router(comment_router)
+    @app.context_processor
+    def inject_user():
+        return {
+            "user": get_current_user_optional(),
+            "logout_form": LogoutForm(),
+        }
+
+    app.register_blueprint(campaign_bp)
+    app.register_blueprint(user_bp)
+    app.register_blueprint(donation_bp)
+    app.register_blueprint(comment_bp)
+
+    return app
+
+
+app = create_app()

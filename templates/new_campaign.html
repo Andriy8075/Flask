@@ -4,20 +4,16 @@
 
 {% block content %}
 <h2>Create new charity campaign</h2>
-<form method="post" action="/admin/campaigns">
-    <label>Title:
-        <input type="text" name="title" required>
-    </label>
-    <label>Description:
-        <textarea name="description" required></textarea>
-    </label>
-    <label>Status:
-        <select name="target_status">
-            <option value="open">Open</option>
-            <option value="closed">Closed</option>
-        </select>
-    </label>
+{% for field_name, field_errors in form.errors.items() %}
+  {% for err in field_errors %}
+    <p style="color: red;">{{ err }}</p>
+  {% endfor %}
+{% endfor %}
+<form method="post" action="/admin/campaigns" novalidate>
+    {{ form.hidden_tag() }}
+    <p>{{ form.title.label }} {{ form.title() }}</p>
+    <p>{{ form.description.label }} {{ form.description(rows=4, cols=50) }}</p>
+    <p>{{ form.target_status.label }} {{ form.target_status() }}</p>
     <button type="submit">Create</button>
 </form>
 {% endblock %}
-

@@ -1,211 +1,150 @@
 from datetime import datetime
+
 from bson import ObjectId
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
-from pymongo.database import Database
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
 
 from auth import get_current_user
 from db import get_db
+from forms import CommentForm, EditCommentForm
 from models import doc_with_id, utc_now
+from routes.campaign import get_campaign_detail_context
 
-# Validation limits
-COMMENT_CONTENT_MAX_LENGTH = 1000
-COMMENT_CONTENT_MIN_LENGTH = 1
-
-router = APIRouter(tags=["comment"])
-templates = Jinja2Templates(directory="templates")
+comment_bp = Blueprint("comment", __name__)
 
 
-@router.post("/campaigns/{campaign_id}/comments")
-def create_comment(
-    campaign_id: str,
-    request: Request,
-    content: str = Form(..., min_length=COMMENT_CONTENT_MIN_LENGTH, max_length=COMMENT_CONTENT_MAX_LENGTH),
-    db: Database = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
-):
-    try:
-        oid = ObjectId(campaign_id)
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found")
-
-    campaign = db.charity_campaigns.find_one({"_id": oid})
-    if campaign is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Campaign not found"
+@comment_bp.route("/campaigns/<campaign_id>/comments", methods=["POST"])
+def create_comment(campaign_id: str):
+    current_user = get_current_user()
+    form = CommentForm()
+    if form.validate_on_submit():
+        try:
+            oid = ObjectId(campaign_id)
+        except Exception:
+            abort(404, description="Campaign not found")
+        db = get_db()
+        campaign = db.charity_campaigns.find_one({"_id": oid})
+        if campaign is None:
+            abort(404, description="Campaign not found")
+        content = (form.content.data or "").strip()
+        if not content:
+            ctx = get_campaign_detail_context(
+                campaign_id, comment_form=form
+            )
+            return (
+                render_template("campaign_detail.html", **ctx),
+                400,
+            )
+        db.comments.insert_one(
+            {
+                "content": content,
+                "user_id": ObjectId(current_user["id"]),
+                "campaign_id": oid,
+                "created_at": utc_now(),
+            }
         )
-
-    content = content.strip()
-    if not content:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Comment content cannot be empty"
+        return redirect(
+            url_for("campaign.campaign_detail", campaign_id=campaign_id),
+            code=303,
         )
-
-    doc = {
-        "content": content,
-        "user_id": ObjectId(current_user["id"]),
-        "campaign_id": oid,
-        "created_at": utc_now(),
-    }
-    db.comments.insert_one(doc)
-
-    return RedirectResponse(
-        url=f"/campaigns/{campaign_id}",
-        status_code=status.HTTP_303_SEE_OTHER
-    )
+    ctx = get_campaign_detail_context(campaign_id, comment_form=form)
+    return render_template("campaign_detail.html", **ctx), 400
 
 
-@router.post("/comments/{comment_id}/delete", summary="Delete comment")
-def delete_comment(
-    comment_id: str,
-    request: Request,
-    db: Database = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
-):
+@comment_bp.route("/comments/<comment_id>/delete", methods=["POST"])
+def delete_comment(comment_id: str):
+    current_user = get_current_user()
     try:
         oid = ObjectId(comment_id)
     except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-
-    comment = db.comments.find_one({"_id": oid})
+        abort(404, description="Comment not found")
+    comment = get_db().comments.find_one({"_id": oid})
     if comment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Comment not found"
-        )
-
+        abort(404, description="Comment not found")
     if str(comment["user_id"]) != current_user["id"] and current_user.get("role") != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You don't have permission to delete this comment"
-        )
-
+        abort(403, description="You don't have permission to delete this comment")
     campaign_id = str(comment["campaign_id"])
-
-    db.comments.delete_one({"_id": oid})
-
-    return RedirectResponse(
-        url=f"/campaigns/{campaign_id}",
-        status_code=status.HTTP_303_SEE_OTHER
+    get_db().comments.delete_one({"_id": oid})
+    return redirect(
+        url_for("campaign.campaign_detail", campaign_id=campaign_id),
+        code=303,
     )
 
 
-@router.get("/comments/{comment_id}/edit", response_class=HTMLResponse, summary="Edit comment form")
-def edit_comment_form(
-    comment_id: str,
-    request: Request,
-    db: Database = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
-):
+@comment_bp.route("/comments/<comment_id>/edit", methods=["GET", "POST"])
+def edit_comment(comment_id: str):
+    current_user = get_current_user()
     try:
         oid = ObjectId(comment_id)
     except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-
-    comment = db.comments.find_one({"_id": oid})
+        abort(404, description="Comment not found")
+    comment = get_db().comments.find_one({"_id": oid})
     if comment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Comment not found"
-        )
-
+        abort(404, description="Comment not found")
     if str(comment["user_id"]) != current_user["id"] and current_user.get("role") != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You don't have permission to edit this comment"
-        )
+        abort(403, description="You don't have permission to edit this comment")
 
+    if request.method == "GET":
+        form = EditCommentForm(
+            data={"content": comment.get("content", "")}
+        )
+    else:
+        form = EditCommentForm()
     c = doc_with_id(comment)
     c["campaign_id"] = str(comment["campaign_id"])
-    return templates.TemplateResponse(
-        "edit_comment.html",
-        {
-            "request": request,
-            "user": current_user,
-            "comment": c,
-        }
-    )
+    if form.validate_on_submit():
+        content = (form.content.data or "").strip()
+        if not content:
+            return (
+                render_template(
+                    "edit_comment.html",
+                    user=current_user,
+                    form=form,
+                    comment=c,
+                ),
+                400,
+            )
+        get_db().comments.update_one({"_id": oid}, {"$set": {"content": content}})
+        return redirect(
+            url_for("campaign.campaign_detail", campaign_id=c["campaign_id"]),
+            code=303,
+        )
+    if request.method == "POST":
+        return (
+            render_template("edit_comment.html", user=current_user, form=form, comment=c),
+            400,
+        )
+    return render_template("edit_comment.html", user=current_user, form=form, comment=c)
 
 
-@router.post("/comments/{comment_id}/edit", summary="Update comment")
-def update_comment(
-    comment_id: str,
-    request: Request,
-    content: str = Form(..., min_length=COMMENT_CONTENT_MIN_LENGTH, max_length=COMMENT_CONTENT_MAX_LENGTH),
-    db: Database = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
-):
+@comment_bp.route("/comments/<comment_id>/like", methods=["POST"])
+def like_comment(comment_id: str):
+    current_user = get_current_user()
     try:
         oid = ObjectId(comment_id)
     except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-
-    comment = db.comments.find_one({"_id": oid})
-    if comment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Comment not found"
-        )
-
-    if str(comment["user_id"]) != current_user["id"] and current_user.get("role") != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You don't have permission to edit this comment"
-        )
-
-    content = content.strip()
-    if not content:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Comment content cannot be empty"
-        )
-
-    db.comments.update_one({"_id": oid}, {"$set": {"content": content}})
-    campaign_id = str(comment["campaign_id"])
-
-    return RedirectResponse(
-        url=f"/campaigns/{campaign_id}",
-        status_code=status.HTTP_303_SEE_OTHER
-    )
-
-@router.post("/comments/{comment_id}/like")
-def like_comment(
-    comment_id: str,
-    request: Request,
-    db: Database = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
-):
-    try:
-        oid = ObjectId(comment_id)
-    except Exception:
-        raise HTTPException(status_code=404, detail="Comment not found")
-    
-    comment = db.comments.find_one({"_id": oid})
+        abort(404, description="Comment not found")
+    comment = get_db().comments.find_one({"_id": oid})
     if not comment:
-        raise HTTPException(status_code=404, detail="Comment not found")
-    
-    likes_collection = db['comment_likes']
-    
-    likes_collection = db['comment_likes']
-
-    existing = likes_collection.find_one({
-        "comment_id": oid,
-        "user_id": ObjectId(current_user["id"])
-    })
-    
+        abort(404, description="Comment not found")
+    likes_collection = get_db()["comment_likes"]
+    existing = likes_collection.find_one(
+        {"comment_id": oid, "user_id": ObjectId(current_user["id"])}
+    )
     if existing:
         likes_collection.delete_one({"_id": existing["_id"]})
     else:
-        likes_collection.insert_one({
-            "comment_id": oid,
-            "user_id": ObjectId(current_user["id"]),
-            "created_at": datetime.utcnow()
-        })
-    
+        likes_collection.insert_one(
+            {
+                "comment_id": oid,
+                "user_id": ObjectId(current_user["id"]),
+                "created_at": datetime.utcnow(),
+            }
+        )
     count = likes_collection.count_documents({"comment_id": oid})
-    liked = likes_collection.find_one({"comment_id": oid, "user_id": ObjectId(current_user["id"])}) is not None
-    
-    return {"count": count, "liked": liked}
+    liked = (
+        likes_collection.find_one(
+            {"comment_id": oid, "user_id": ObjectId(current_user["id"])}
+        )
+        is not None
+    )
+    return jsonify(count=count, liked=liked)

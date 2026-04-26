@@ -7,14 +7,16 @@
 {% if error %}
     <p style="color: red;">{{ error }}</p>
 {% endif %}
-<form method="post">
-    <label>Email:
-        <input type="email" name="email" required>
-    </label>
-    <label>Password:
-        <input type="password" name="password" required>
-    </label>
+{% for e in form.email.errors %}
+    <p style="color: red;">{{ e }}</p>
+{% endfor %}
+{% for e in form.password.errors %}
+    <p style="color: red;">{{ e }}</p>
+{% endfor %}
+<form method="post" novalidate>
+    {{ form.hidden_tag() }}
+    <p>{{ form.email.label }} {{ form.email(size=32) }}</p>
+    <p>{{ form.password.label }} {{ form.password() }}</p>
     <button type="submit">Log in</button>
 </form>
 {% endblock %}
-
